@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Spring AI RAG Chatbot</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 760px; margin: 30px auto; background: #f7f7f8; }
+        .header { display: flex; justify-content: space-between; align-items: center; }
+        #chat-box { height: 440px; overflow-y: auto; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+        .msg { padding: 10px 14px; border-radius: 8px; max-width: 82%; line-height: 1.5; word-wrap: break-word; }
+        .user { background: #0066cc; color: #fff; align-self: flex-end; white-space: pre-wrap; }
+        .bot { background: #eef1f5; color: #111; align-self: flex-start; }
+
+        /* Markdown formatting inside bot bubbles */
+        .bot-content p { margin: 0 0 8px 0; }
+        .bot-content p:last-child { margin-bottom: 0; }
+        .bot-content ul, .bot-content ol { margin: 4px 0 8px 20px; padding: 0; }
+        .bot-content pre { background: #1e1e1e; color: #f8f8f2; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+        .bot-content code { background: rgba(0,0,0,0.07); padding: 2px 5px; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 13px; }
+        .bot-content pre code { background: none; padding: 0; color: inherit; }
+        .bot-content table { border-collapse: collapse; margin: 8px 0; font-size: 13px; width: 100%; }
+        .bot-content th, .bot-content td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; }
+
+        .controls { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+        input[type="text"] { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 15px; }
+        input[type="text"]:disabled { background: #eee; }
+        button { padding: 10px 16px; border: none; border-radius: 6px; background: #0066cc; color: #fff; cursor: pointer; font-size: 15px; }
+        button:disabled { background: #99bfe6; cursor: not-allowed; }
+        button.secondary { background: #666; }
+        button.danger { background: #c9302c; }
+        .doc-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; min-height: 24px; align-items: center; }
+        .badge { background: #e1ecf4; color: #2c5877; padding: 4px 10px; border-radius: 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+        .badge button { background: none; border: none; color: #c9302c; font-weight: bold; cursor: pointer; padding: 0; font-size: 14px; line-height: 1; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <h2>Spring AI RAG Chatbot</h2>
+    <button class="secondary" onclick="newChat()">+ New Chat</button>
+</div>
+
+<div class="controls" style="margin-bottom: 8px;">
+    <input type="file" id="docFile" accept=".pdf,.txt,.doc,.docx">
+    <button class="secondary" onclick="uploadFile()">Upload Document</button>
+    <button class="danger" onclick="clearDocs()">Clear Docs</button>
+    <span id="uploadStatus" style="font-size: 13px; color: #333;"></span>
+</div>
+
+<div class="doc-list" id="docList">
+    <span style="font-size: 13px; color: #777;">No documents uploaded for this session.</span>
+</div>
+
+<div id="chat-box"></div>
+
+<div class="controls">
+    <input type="text" id="prompt" placeholder="Ask about your document or anything else..." onkeydown="if(event.key==='Enter') send()">
+    <button id="sendBtn" onclick="send()">Send</button>
+</div>
+
+<script>
+    // Load Marked and DOMPurify asynchronously so page render is never blocked
+    ['npm/marked/marked.min.js', 'npm/dompurify/dist/purify.min.js'].forEach(p => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.' + 'jsdelivr.net/' + p;
+      document.head.appendChild(s);
+    });
+
+    let sessionId = localStorage.getItem('rag_session_id');
+    if (!sessionId) {
+      sessionId = crypto.randomUUID();
+      localStorage.setItem('rag_session_id', sessionId);
+    }
+
+    let isStreaming = false;
+
+    function setSendingState(locked) {
+      isStreaming = locked;
+      const input = document.getElementById('prompt');
+      const btn = document.getElementById('sendBtn');
+      input.disabled = locked;
+      btn.disabled = locked;
+      btn.textContent = locked ? 'Thinking...' : 'Send';
+      if (!locked) input.focus();
+    }
+
+    function renderMarkdown(container, rawText) {
+      if (typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
+        container.innerHTML = DOMPurify.sanitize(marked.parse(rawText, { breaks: true }));
+      } else {
+        container.textContent = rawText;
+      }
+    }
+
+    function attachSources(botBubble, sourcesText) {
+      if (!sourcesText) return;
+      const cite = document.createElement('div');
+      cite.style.cssText = 'font-size: 12px; color: #555; margin-top: 8px; border-top: 1px solid #d5dbe3; padding-top: 4px;';
+      cite.textContent = 'Sources: ' + sourcesText;
+      botBubble.appendChild(cite);
+    }
+
+    async function refreshDocs() {
+      try {
+        const res = await fetch(`/api/ai/documents?sessionId=${encodeURIComponent(sessionId)}`, {
+          cache: 'no-store'
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const files = await res.json();
+        const container = document.getElementById('docList');
+        container.innerHTML = '';
+
+        if (!files.length) {
+          container.innerHTML = '<span style="font-size: 13px; color: #777;">No documents uploaded for this session.</span>';
+          return;
+        }
+
+        const label = document.createElement('span');
+        label.style.cssText = 'font-size: 13px; color: #555;';
+        label.textContent = 'Indexed:';
+        container.appendChild(label);
+
+        files.forEach(fileName => {
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = fileName + ' ';
+
+          const btn = document.createElement('button');
+          btn.textContent = '×';
+          btn.title = 'Remove';
+          btn.onclick = () => removeDoc(fileName);
+
+          badge.appendChild(btn);
+          container.appendChild(badge);
+        });
+      } catch (err) {
+        console.error('Failed to load documents:', err);
+      }
+    }
+
+    async function removeDoc(fileName) {
+      const status = document.getElementById('uploadStatus');
+      status.textContent = 'Deleting...';
+      try {
+        const res = await fetch(
+          `/api/ai/documents?sessionId=${encodeURIComponent(sessionId)}&fileName=${encodeURIComponent(fileName)}`,
+          { method: 'DELETE' }
+        );
+        const text = await res.text();
+        if (!res.ok) throw new Error(text);
+        status.textContent = text;
+        await refreshDocs();
+      } catch (err) {
+        status.textContent = 'Delete failed: ' + err.message;
+      }
+    }
+
+async function newChat() {
+  if (isStreaming) return;
+  const oldSessionId = sessionId;
+
+  localStorage.removeItem('rag_sources_' + oldSessionId);
+  fetch(`/api/ai/session?sessionId=${encodeURIComponent(oldSessionId)}`, { method: 'DELETE' })
+    .catch(err => console.error('Failed to delete old session:', err));
+
+  sessionId = crypto.randomUUID();
+  localStorage.setItem('rag_session_id', sessionId);
+  document.getElementById('chat-box').innerHTML = '';
+  document.getElementById('uploadStatus').textContent = 'Started new chat session.';
+  await refreshDocs();
+}
+
+    async function uploadFile() {
+      const fileInput = document.getElementById('docFile');
+      const status = document.getElementById('uploadStatus');
+      if (!fileInput.files.length) return;
+
+      status.textContent = 'Indexing...';
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+
+      try {
+        const res = await fetch(`/api/ai/upload?sessionId=${encodeURIComponent(sessionId)}`, {
+          method: 'POST',
+          body: formData
+        });
+        const text = await res.text();
+        if (!res.ok) throw new Error(text);
+        status.textContent = text;
+        fileInput.value = '';
+        await refreshDocs();
+      } catch (err) {
+        status.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    async function clearDocs() {
+      const status = document.getElementById('uploadStatus');
+      const res = await fetch(`/api/ai/clear?sessionId=${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE'
+      });
+      status.textContent = await res.text();
+      await refreshDocs();
+    }
+
+    function appendMessage(text, cls) {
+      const div = document.createElement('div');
+      div.className = `msg ${cls}`;
+
+      if (cls === 'bot') {
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'bot-content';
+        if (text) renderMarkdown(contentDiv, text);
+        div.appendChild(contentDiv);
+      } else {
+        div.textContent = text;
+      }
+
+      const box = document.getElementById('chat-box');
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+      return div;
+    }
+
+    async function loadHistory() {
+      try {
+        const res = await fetch(`/api/ai/history?sessionId=${encodeURIComponent(sessionId)}`, {
+          cache: 'no-store'
+        });
+        if (!res.ok) return;
+        const messages = await res.json();
+        const savedSources = JSON.parse(localStorage.getItem('rag_sources_' + sessionId) || '{}');
+
+        const box = document.getElementById('chat-box');
+        box.innerHTML = '';
+        let botReplyIndex = 0;
+
+        messages.forEach((m) => {
+          const bubble = appendMessage(m.content, m.role);
+          if (m.role === 'bot') {
+            if (savedSources[botReplyIndex]) {
+              attachSources(bubble, savedSources[botReplyIndex]);
+            }
+            botReplyIndex++;
+          }
+        });
+      } catch (err) {
+        console.error('Failed to load chat history:', err);
+      }
+    }
+
+    function send() {
+      if (isStreaming) return;
+      const input = document.getElementById('prompt');
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = '';
+      setSendingState(true);
+
+      appendMessage(text, 'user');
+      const botBubble = appendMessage('', 'bot');
+      const contentDiv = botBubble.querySelector('.bot-content');
+      contentDiv.textContent = '▌';
+
+      const botReplyIndex = document.querySelectorAll('#chat-box .msg.bot').length - 1;
+
+      let fullText = '';
+      let isCompleted = false;
+      const url = `/api/ai/streamboat?sessionId=${encodeURIComponent(sessionId)}&prompt=${encodeURIComponent(text)}`;
+      const source = new EventSource(url);
+
+      source.onmessage = (e) => {
+        fullText += e.data;
+        renderMarkdown(contentDiv, fullText);
+        const box = document.getElementById('chat-box');
+        box.scrollTop = box.scrollHeight;
+      };
+
+      source.addEventListener('sources', (e) => {
+        attachSources(botBubble, e.data);
+        const saved = JSON.parse(localStorage.getItem('rag_sources_' + sessionId) || '{}');
+        saved[botReplyIndex] = e.data;
+        localStorage.setItem('rag_sources_' + sessionId, JSON.stringify(saved));
+
+        const box = document.getElementById('chat-box');
+        box.scrollTop = box.scrollHeight;
+      });
+
+      source.addEventListener('done', () => {
+        isCompleted = true;
+        source.close();
+        setSendingState(false);
+      });
+
+      source.onerror = () => {
+        source.close();
+        if (!isCompleted) {
+          const errHtml = '<div style="color:#c9302c; margin-top:6px;">Stream failed or timed out. Please try again.</div>';
+          if (!fullText) {
+            contentDiv.innerHTML = errHtml;
+          } else {
+            contentDiv.insertAdjacentHTML('beforeend', errHtml);
+          }
+        }
+        setSendingState(false);
+      };
+    }
+
+    refreshDocs();
+    loadHistory();
+</script>
+</body>
+</html>

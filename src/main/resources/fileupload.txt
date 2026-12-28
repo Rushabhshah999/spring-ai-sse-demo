@@ -1,0 +1,37 @@
+Company Travel & Remote Work Policy (2026)
+- Employee Name: Rahul Shah
+- Home Office Location: Utrecht, Netherlands
+- Annual Learning Budget: €2,500 per calendar year
+- Remote Work Allowance: Up to 45 days per year from outside the Netherlands
+- Flight Approval Rule: Any flight over €600 requires manager sign-off 14 days in advance.
+
+
+
+set DOCKER_HOST=
+set DOCKER_TLS_VERIFY=
+set DOCKER_CERT_PATH=
+set DOCKER_MACHINE_NAME=
+
+docker run -d --name pgvector-db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=secret -e POSTGRES_DB=mydb -p 5432:5432 pgvector/pgvector:pg17
+docker exec -it pgvector-db psql -U postgres -d mydb
+-- 1. List all tables in mydb
+\dt
+
+-- 2. Check uploaded files and chunk counts per session
+SELECT
+    metadata->>'session_id' AS session_id,
+    metadata->>'file_name' AS file_name,
+    COUNT(*) AS chunks
+FROM vector_store
+GROUP BY 1, 2;
+
+-- 3. Preview stored text chunks (skipping the large embedding array)
+SELECT
+    id,
+    metadata->>'file_name' AS file_name,
+    LEFT(content, 100) AS preview
+FROM vector_store
+LIMIT 10;
+
+-- 4. Exit psql back to Windows CMD
+\q

@@ -1,0 +1,9 @@
+### 1. Standard Chat Request (Full Response)
+GET http://localhost:8080/api/ai/chat?prompt=Explain%20Spring%20Boot%20in%20one%20sentence
+Accept: text/plain
+
+###
+
+### 2. SSE Streaming Request (Word-by-Word Stream)
+GET http://localhost:8080/api/ai/stream?prompt=Write%20a%20short%20haiku%20about%20coding%20in%20Java
+Accept: text/event-stream
