@@ -1,0 +1,57 @@
+prompts:
+  - "{{question}}"
+
+providers:
+  - id: http
+    label: "Spring Boot (gpt-4o-mini)"
+    config:
+      url: "http://localhost:8081/api/ai/chat"
+      method: "GET"
+      queryParams:
+        prompt: "{{question}}"
+        model: "gpt-4o-mini"
+      transformResponse: |
+        ({
+          output: json.output,
+          tokenUsage: {
+            prompt: json.promptTokens,
+            completion: json.completionTokens,
+            total: json.totalTokens
+          }
+        })
+
+  - id: http
+    label: "Spring Boot (gpt-4o)"
+    config:
+      url: "http://localhost:8081/api/ai/chat"
+      method: "GET"
+      queryParams:
+        prompt: "{{question}}"
+        model: "gpt-4o"
+      transformResponse: |
+        ({
+          output: json.output,
+          tokenUsage: {
+            prompt: json.promptTokens,
+            completion: json.completionTokens,
+            total: json.totalTokens
+          }
+        })
+
+tests:
+  - vars:
+      question: "What is the capital of France?"
+    assert:
+      - type: icontains
+        value: "Paris"
+
+  - vars:
+      question: "Return ONLY valid JSON with keys 'name' and 'age' for John who is 30. Do not use markdown backticks."
+    assert:
+      - type: is-json
+
+  - vars:
+      question: "Explain why the sky is blue in one short sentence."
+    assert:
+      - type: llm-rubric
+        value: "Explains in one short sentence that the atmosphere scatters blue sunlight."

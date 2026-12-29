@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/ai")
 public class AiController {
@@ -20,8 +22,8 @@ public class AiController {
 
     // Standard endpoint
     @GetMapping("/chat")
-    public String chat(@RequestParam(defaultValue = "Give me a 1-sentence fun fact.") String prompt) {
-        return aiService.chat(prompt);
+    public Map chat(@RequestParam(defaultValue = "Give me a 1-sentence fun fact.") String prompt, @RequestParam(required = false) String model) {
+        return aiService.chat(prompt, model);
     }
 
     // SSE Streaming endpoint
